@@ -31,4 +31,3 @@ echo  Web Dashboard is starting...
 echo  Open http://localhost:3000 in browser
 echo ======================================
 pause
-a
