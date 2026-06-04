@@ -15,7 +15,9 @@ import {
   Activity,
   Droplet,
   Flame,
-  Volume2
+  Volume2,
+  Camera,
+  Upload
 } from 'lucide-react';
 
 const API_BASE = "http://127.0.0.1:8000";
@@ -59,6 +61,9 @@ function App() {
   const [view, setView] = useState('dashboard');
   const [history, setHistory] = useState([]);
   const videoRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const [uploadedImage, setUploadedImage] = useState(null);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
 
   useEffect(() => {
     const sync = async () => {
@@ -92,6 +97,7 @@ function App() {
 
   const capture = async () => {
     if (!isCameraActive || !videoRef.current) return;
+    setIsAnalyzing(true);
     const canvas = document.createElement('canvas');
     canvas.width = videoRef.current.videoWidth;
     canvas.height = videoRef.current.videoHeight;
@@ -101,16 +107,51 @@ function App() {
       fd.append('file', blob, 'scan.jpg');
       try {
         const res = await fetch(`${API_BASE}/predict`, { method: 'POST', body: fd });
-        setPrediction(await res.json());
-      } catch (e) { console.error(e); }
+        const data = await res.json();
+        if (res.ok && data.label) {
+          setPrediction(data);
+        } else {
+          alert("AI Analysis Failed: " + (data.detail || "Server error"));
+        }
+      } catch (e) { 
+        alert("Connection failed! Is the backend running?"); 
+      } finally {
+        setIsAnalyzing(false);
+      }
     }, 'image/jpeg');
   };
 
-  useEffect(() => {
-    let interval;
-    if (isCameraActive) interval = setInterval(capture, 5000);
-    return () => clearInterval(interval);
-  }, [isCameraActive]);
+  const handleFileUpload = async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    
+    const reader = new FileReader();
+    reader.onload = (e) => setUploadedImage(e.target.result);
+    reader.readAsDataURL(file);
+
+    event.target.value = null;
+
+    if (isCameraActive) {
+      toggleCamera();
+    }
+
+    setIsAnalyzing(true);
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      const res = await fetch(`${API_BASE}/predict`, { method: 'POST', body: fd });
+      const data = await res.json();
+      if (res.ok && data.label) {
+        setPrediction(data);
+      } else {
+        alert("AI Analysis Failed: " + (data.detail || "Server error"));
+      }
+    } catch (e) { 
+      alert("Connection failed! Is the backend running?");
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
 
   const h = status.hardware || {};
   
@@ -193,25 +234,37 @@ function App() {
               <div className="col-span-12 lg:col-span-8">
                 <Card title="Industrial Inspection Stream" icon={Video} className="relative overflow-hidden">
                   <div className="aspect-video bg-slate-900 rounded-[3rem] overflow-hidden relative shadow-inner border border-slate-800/50">
-                    <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
+                    <video ref={videoRef} autoPlay playsInline className={`w-full h-full object-cover ${uploadedImage && !isCameraActive ? 'hidden' : ''}`} />
+                    {uploadedImage && !isCameraActive && (
+                        <img src={uploadedImage} className="w-full h-full object-contain bg-slate-950" />
+                    )}
                     {isCameraActive && <div className="scan-anim"></div>}
-                    {!isCameraActive && (
+                    {!isCameraActive && !uploadedImage && (
                       <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/60 backdrop-blur-3xl capitalize">
                         <ScanEye size={80} className="text-slate-800 mb-6" />
                         <p className="text-slate-500 font-black text-sm tracking-[5px]">Signal Feed Ready</p>
                       </div>
                     )}
                   </div>
-                  <button onClick={toggleCamera} className={`w-full mt-10 py-6 rounded-[2rem] font-extrabold text-sm tracking-[4px] uppercase transition-all shadow-2xl ${isCameraActive ? 'bg-rose-500/10 text-rose-500 border border-rose-500/20' : 'bg-gradient-to-r from-indigo-600 to-indigo-500 text-white shadow-indigo-500/30 hover:scale-[1.01]'}`}>
-                    {isCameraActive ? 'Deactivate System' : 'Initialize Signal Flow'}
-                  </button>
+                  <div className="flex gap-4 w-full mt-10">
+                    <button onClick={toggleCamera} className={`flex-1 py-4 rounded-2xl font-extrabold text-xs tracking-widest uppercase transition-all shadow-xl flex items-center justify-center gap-2 ${isCameraActive ? 'bg-rose-500/10 text-rose-500 border border-rose-500/20' : 'bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700'}`}>
+                      <Video size={16} /> {isCameraActive ? 'Camera Off' : 'Camera On'}
+                    </button>
+                    <button onClick={capture} disabled={!isCameraActive} className={`flex-1 py-4 rounded-2xl font-extrabold text-xs tracking-widest uppercase transition-all shadow-xl flex items-center justify-center gap-2 ${isCameraActive ? 'bg-gradient-to-r from-indigo-600 to-indigo-500 text-white shadow-indigo-500/30 hover:scale-[1.02]' : 'bg-slate-900 border border-slate-800 text-slate-600 cursor-not-allowed'}`}>
+                      <Camera size={16} /> Take Photo
+                    </button>
+                    <input type="file" accept="image/*" className="hidden" ref={fileInputRef} onChange={handleFileUpload} />
+                    <button onClick={() => fileInputRef.current.click()} className="flex-1 py-4 rounded-2xl font-extrabold text-xs tracking-widest uppercase transition-all shadow-xl flex items-center justify-center gap-2 bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700">
+                      <Upload size={16} /> Upload Photo
+                    </button>
+                  </div>
                 </Card>
               </div>
 
               <div className="col-span-12 lg:col-span-4 space-y-8">
                 <Card title="Live Detection State" icon={Volume2}>
-                  <div className={`text-7xl font-black uppercase text-center py-10 tracking-tighter transition-all duration-1000 ${prediction.label === 'reject' ? 'text-rose-500 shadow-rose-500/20' : prediction.label === 'repair' ? 'text-amber-500' : 'text-emerald-500'}`}>
-                    {prediction.label === 'none' ? '--' : prediction.label}
+                  <div className={`text-4xl lg:text-5xl font-black uppercase text-center py-10 tracking-tighter transition-all duration-1000 ${isAnalyzing ? 'text-indigo-400 animate-pulse' : prediction.label === 'reject' ? 'text-rose-500 shadow-rose-500/20' : prediction.label === 'repair' ? 'text-amber-500' : 'text-emerald-500'}`}>
+                    {isAnalyzing ? 'ANALYZING...' : prediction.label === 'none' ? '--' : prediction.label === 'good' ? 'Safe to Use' : prediction.label === 'repair' ? 'Needs Repair' : 'Not Safe'}
                   </div>
                   <div className="space-y-4 bg-slate-950/60 p-6 rounded-3xl border border-slate-800/50">
                     <div className="flex justify-between text-[10px] font-black text-slate-500 uppercase tracking-widest">
